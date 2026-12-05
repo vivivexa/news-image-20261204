@@ -1,88 +1,88 @@
-# main.py - news-image-20261204 entry program (Python 3, standard library only)
+# Entry program for the make.fun bounty "Sum up 4 December's world news
+# in one image" (news-image-20261204), final-edition entry.
 #
-# Copies the repository image to the output directory as entry.png after
-# checking that it is a well-formed PNG within the contest limits. The
-# image is a 1024x1024 front page for Friday 4 December 2026: 52 dated
-# stories across 12 regions, 11 drawn scenes and a numbers band. Kyiv's
-# Friday day of mourning leads; the Hormuz mine strikes are shown as
-# Iranian claims with none confirmed; the WMO El Nino update is dated
-# Thursday with its December-January peak. A DATE CHECK strip on the page
-# separates Friday events from the Wednesday-Thursday ones they follow.
+# The repository carries one finished front page, entry.png: a 1024x1024
+# summary of Friday 4 December 2026 built from 31 stories dated to that
+# day across six continents. Kyiv's day of mourning for 14 killed leads,
+# India's surprise half-point rate hike to 6.00% and Iran's unverified
+# Hormuz mine claims follow, and a date-check strip names the 3 December
+# stories deliberately left out.
 #
-# The copy is byte for byte and the checks read no clock, network or
-# randomness, so both grading runs write identical bytes.
+# This program only proves the image is a complete PNG inside the
+# contest limits (at most 1 MiB, at most 1024 pixels an edge, every
+# chunk checksum intact) and then writes the same bytes to the output
+# directory. It reads no clock, no network and no randomness, so
+# repeated runs agree byte for byte.
 
 import os
 import struct
 import zlib
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1048576
-MAX_EDGE = 1024
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+LIMIT_BYTES = 1024 * 1024
+LIMIT_EDGE = 1024
 
 
-def repo_dir():
+def here():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def output_path():
-    # The grader sets MAKEFUN_OUTPUT_DIR; /output is the documented
-    # fallback when the program runs outside that harness.
+def destination():
     folder = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     if not os.path.isabs(folder):
-        folder = os.path.join(repo_dir(), folder)
+        folder = os.path.join(here(), folder)
     return os.path.join(folder, "entry.png")
 
 
-def read_entry_image():
-    with open(os.path.join(repo_dir(), "entry.png"), "rb") as handle:
+def load_image():
+    with open(os.path.join(here(), "entry.png"), "rb") as handle:
         return handle.read()
 
 
-def check_png(blob):
-    if not blob.startswith(PNG_MAGIC):
-        raise ValueError("entry image is not a PNG")
-    if len(blob) > MAX_BYTES:
-        raise ValueError("entry image exceeds 1 MiB")
-    pos = len(PNG_MAGIC)
-    first = True
-    saw_idat = False
-    saw_iend = False
-    while pos + 8 <= len(blob):
-        (length,) = struct.unpack(">I", blob[pos:pos + 4])
-        kind = blob[pos + 4:pos + 8]
-        body_start = pos + 8
-        body_end = body_start + length
-        crc_end = body_end + 4
-        if crc_end > len(blob):
-            raise ValueError("truncated PNG chunk")
-        (stored,) = struct.unpack(">I", blob[body_end:crc_end])
-        if zlib.crc32(blob[pos + 4:body_end]) & 0xFFFFFFFF != stored:
-            raise ValueError("PNG chunk checksum mismatch")
-        if first and kind != b"IHDR":
-            raise ValueError("first PNG chunk is not IHDR")
-        if kind == b"IHDR":
-            width, height = struct.unpack(">II", blob[body_start:body_start + 8])
-            if not (0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE):
-                raise ValueError("entry image dimensions out of range")
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def validate_png(data):
+    require(data.startswith(SIGNATURE), "entry image is not a PNG")
+    require(len(data) <= LIMIT_BYTES, "entry image is larger than 1 MiB")
+    offset = len(SIGNATURE)
+    seen_image_data = False
+    seen_end = False
+    first_chunk = True
+    while offset + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[offset:offset + 4])
+        kind = data[offset + 4:offset + 8]
+        body = data[offset + 8:offset + 8 + length]
+        require(len(body) == length, "entry image has a truncated chunk")
+        (checksum,) = struct.unpack(
+            ">I", data[offset + 8 + length:offset + 12 + length])
+        require(zlib.crc32(kind + body) & 0xFFFFFFFF == checksum,
+                "entry image chunk checksum mismatch")
+        if first_chunk:
+            require(kind == b"IHDR", "first PNG chunk is not IHDR")
+            width, height = struct.unpack(">II", body[:8])
+            require(0 < width <= LIMIT_EDGE and 0 < height <= LIMIT_EDGE,
+                    "entry image dimensions out of range")
         if kind == b"IDAT":
-            saw_idat = True
-        first = False
-        pos = crc_end
+            seen_image_data = True
+        offset += 12 + length
+        first_chunk = False
         if kind == b"IEND":
-            saw_iend = True
+            seen_end = True
             break
-    if not saw_idat or not saw_iend or pos != len(blob):
-        raise ValueError("entry image is incomplete")
+    require(seen_image_data and seen_end and offset == len(data),
+            "entry image is incomplete")
 
 
 def main():
-    blob = read_entry_image()
-    check_png(blob)
-    target = output_path()
+    image = load_image()
+    validate_png(image)
+    target = destination()
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "wb") as handle:
-        handle.write(blob)
+        handle.write(image)
     return 0
 
 
